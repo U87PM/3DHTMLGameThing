@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <title>Skybox</title>
+        <style>
+            body { margin: 0; overflow: hidden; }
+            canvas { display: block; background: black; }
+        </style>
+    </head>
+    <body>
+        <div style="position: absolute;"">
+            <p style="color: white;" id="stats"></p>
+            <input type="range" min="1" max="179" class="slider" id="fov">
+        </div>
+        <canvas id="game"></canvas>
+        <script>
+            const canvas = document.getElementById('game');
+            const ctx = canvas.getContext('2d');
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            const width = canvas.width;
+            const height = canvas.height;
+
+            let fov = Math.PI / 2;
+
+            const size = 1;
+            const vertices = createVert(size);
+
+            //debug
+            let bpf = 0; //faces rendered per frame
+
+            function createVert(size) {
+                return [
+                    [0, 0, 0],
+                    [ size, 0, 0],
+                    [ size,  size, 0],
+                    [0,  size, 0],
+                    [0, 0,  size],
+                    [ size, 0,  size],
+                    [ size,  size,  size],
+                    [0,  size,  size],
+                ]
+            };
+            const faces = [
+                { verts: [0, 1, 2, 3], color: '#87CEEB' },  // back
+                { verts: [4, 5, 6, 7], color: '#1E90FF' },  // front
+                { verts: [0, 4, 7, 3], color: '#4682B4' },  // left
+                { verts: [1, 5, 6, 2], color: '#4682B4' },  // right
+                { verts: [3, 2, 6, 7], color: '#B0C4DE' },  // top
+                { verts: [0, 1, 5, 4], color: '#2F4F4F' },  // bottom
+            ];
+
+            //temp world maker
+            const worldSize = { x: 20, y: 10, z: 20 };
+            const blocks = [];
+
+            for (let x = 0; x < worldSize.x; x++) {
+                blocks[x] = [];
+                for (let y = 0; y < worldSize.y; y++) {
+                    blocks[x][y] = [];
+                    for (let z = 0; z < worldSize.z; z++) {
+                        // Fill the bottom layer with solid blocks
+                        blocks[x][y][z] = (y === 0) ? { block: 1 } : null;
+                        if (y === 0 || (x === 3 && y < 3 && z === 5)) {
+                            blocks[x][y][z] = { block: 1 }; // Floor and vertical wall at x=3, z=5
+                        }
+                    }
+                }
+            }
+
+            //STATS
+            function stats() {
+                document.getElementById("stats").innerHTML = `Pos [x: ${player.position.x.toFixed(2)}, y: ${player.position.y.toFixed(2)}, z: ${player.position.z.toFixed(2)}]
+                <br> V: [x: ${player.velocity.x.toFixed(2)}, y: ${player.velocity.y.toFixed(2)}, z: ${player.velocity.z.toFixed(2)}] 
+                <br> A: [x: ${player.acceleration.x.toFixed(2)}, y: ${player.acceleration.y.toFixed(2)}, z: ${player.acceleration.z.toFixed(2)}]
+                <br> Pitch: ${player.pitch.toFixed(2)} Yaw: ${player.yaw.toFixed(2)}
+                <br> Bpf: ${bpf}. inAir ${player.inAir}. Fov: ${(fov * 180 / Math.PI).toFixed(2)}
+                <br> FPS: ${updateFPS()}`;
+            }
+            //FPS COUNTER
+            let frameCount = 0;
+            let lastFrameTime = performance.now();
+            let fps = 0;
+            function updateFPS() {
+                const now = performance.now();
+                frameCount++;
+                if (now - lastFrameTime >= 1000) {
+                    fps = (frameCount / ((now - lastFrameTime) / 1000)).toFixed(0);
+                    frameCount = 0;
+                    lastFrameTime = now;
+                }
+                return fps;
+            }
+
+            //---PLAYER---
+            class Player {
+                constructor() {
+                    this.position = { x: 1, y: 2, z: 1 };
+                    this.velocity = { x: 0, y: 0, z: 0 };
+                    this.acceleration = { x: 0, y: 0, z: 0 };
+
+                    this.pitch = 0;
+                    this.yaw = 0;
+                    this.friction = 0.2;
+                    this.aCoeff = 0.2; //coefficient of acceleration
+                    this.inAir = false; //basically for only jumping rn
+
+                    this.keys = []; //held down keys
+                    window.addEventListener('keydown', (e) => this.keys[e.code] = true); //sets key status true when held
+                    window.addEventListener('keyup', (e) => this.keys[e.code] = false);
+                }
+
+                frictionApply() {
+                    this.velocity.x *= this.friction;
+                    this.velocity.z *= this.friction;
+                }
+
+                input() {
+                    const forward = {
+                        x: Math.sin(this.yaw),
+                        z: Math.cos(this.yaw)
+                    };
+                    const right = {
+                        x: Math.cos(this.yaw),
+                        z: -Math.sin(this.yaw)
+                    };
+
+                    this.acceleration.x = 0;
+                    this.acceleration.z = 0;
+
+                    if (this.keys["KeyW"]) {
+                        this.acceleration.x += forward.x * this.aCoeff;
+                        this.acceleration.z += forward.z * this.aCoeff;
+                    }
+                    if (this.keys["KeyS"]) {
+                        this.acceleration.x -= forward.x * this.aCoeff;
+                        this.acceleration.z -= forward.z * this.aCoeff;
+                    }
+                    if (this.keys["KeyA"]) {
+                        this.acceleration.x -= right.x * this.aCoeff;
+                        this.acceleration.z -= right.z * this.aCoeff;
+                    }
+                    if (this.keys["KeyD"]) {
+                        this.acceleration.x += right.x * this.aCoeff;
+                        this.acceleration.z += right.z * this.aCoeff;
+                    }
+                    if (this.keys["Space"]) {
+                        if (!this.inAir) {
+                            this.velocity.y = 0.4;
+                            this.inAir = true;
+                        }
+                    }
+                    if (this.keys["ShiftLeft"]) {
+                        this.aCoeff = 0.6;
+                    } else this.aCoeff = 0.2
+                }
+
+                update() {
+                    this.input();
+                    //gravity
+                    if(this.inAir)
+                        this.acceleration.y = -0.02
+
+                    this.velocity.x += this.acceleration.x;
+                    this.velocity.y += this.acceleration.y;
+                    this.velocity.z += this.acceleration.z;
+
+                    this.frictionApply();
+
+                    //checking collision
+                    const previousPos = { ...this.position };
+
+                    // --- X movement and collision ---
+                    this.position.x += this.velocity.x;
+                    let cx = Math.floor(this.position.x);
+                    let cy = Math.floor(this.position.y);
+                    let cz = Math.floor(this.position.z);
+                    if (
+                        blocks[cx]?.[cy]?.[cz] //basically blocks[cx] && blocks[cx][cy] && blocks[cx][cy][cz]
+                    ) {
+                        this.position.x -= this.velocity.x;
+                        this.velocity.x = 0;
+                    }
+
+                    // --- Y movement and collision ---
+                    this.position.y += this.velocity.y;
+                    cx = Math.floor(this.position.x);
+                    cy = Math.floor(this.position.y) - 1;
+                    cz = Math.floor(this.position.z);
+                    if (
+                        blocks[cx]?.[cy]?.[cz]
+                    ) {
+                        this.position.y -= this.velocity.y;
+                        this.velocity.y = 0;
+                        this.inAir = false;
+                    } else {
+                        this.inAir = true;
+                    }
+
+                    // --- Z movement and collision ---
+                    this.position.z += this.velocity.z;
+                    cx = Math.floor(this.position.x);
+                    cy = Math.floor(this.position.y);
+                    cz = Math.floor(this.position.z);
+                    if (
+                        blocks[cx]?.[cy]?.[cz]
+                    ) {
+                        this.position.z -= this.velocity.z;
+                        this.velocity.z = 0;
+                    }
+
+                    //world bounds
+                    if (
+                        cx >= 0 && cy >= 0 && cz >= 0 &&
+                        cx < worldSize.x && cy < worldSize.y && cz < worldSize.z
+                    ) {
+                        
+                    } else this.position = previousPos;
+                }
+            }
+
+        const player = new Player();
+
+        //SKYBOX
+        function skybox() {
+            const skyboxSize = 20;
+            const skyboxVert = createVert(skyboxSize);
+            renderBlock(-skyboxSize /2, -skyboxSize /2, -skyboxSize /2, true,skyboxVert);
+        }
+
+
+        //---RENDER---
+            function rotate(v, yaw, pitch) {
+                let [x, y, z] = v;
+
+                // Rotate around Y (yaw)
+                let sinY = Math.sin(yaw), cosY = Math.cos(yaw);
+                [x, z] = [x * cosY - z * sinY, x * sinY + z * cosY];
+
+                // Rotate around X (pitch)
+                let sinP = Math.sin(pitch), cosP = Math.cos(pitch);
+                [y, z] = [y * cosP - z * sinP, y * sinP + z * cosP];
+
+                return [x, y, z];
+            }
+
+            function project([x, y, z]) {
+                const aspect = width / height;
+                const f = 1 / Math.tan(fov / 2);
+                return [
+                    (x * f / aspect / z) * width / 2 + width / 2,
+                    (-y * f / z) * height / 2 + height / 2
+                ];
+            }
+
+            function renderWorld() {
+                ctx.clearRect(0, 0, width, height);
+                //skybox
+                skybox();
+
+                for (let x = 0; x < blocks.length; x++) {
+                    for (let y = 0; y < blocks[x].length; y++) {
+                        for (let z = 0; z < blocks[x][y].length; z++) {
+                        //console.log(`At x:${i} y:${j} id:${blocks[i][j].block}`);
+                        const block = blocks[x][y][z];
+                        if (block)
+                            renderBlock(x, y, z);
+                        }
+                    }
+                }
+            }
+
+            function renderBlock(worldX, worldY, worldZ, isStatic, customVert = vertices) { //static basically if it follows player or not
+                for (const face of faces) {
+                    const transformed = face.verts.map(i => {
+                        const local = customVert[i];
+                        if(isStatic) {
+                            const world = [
+                                local[0] + worldX,
+                                local[1] + worldY,
+                                local[2] + worldZ,
+                            ]
+                            return rotate(world, player.yaw, player.pitch);
+                        } else {
+                            const world = [
+                                local[0] + worldX - player.position.x,
+                                local[1] + worldY - player.position.y,
+                                local[2] + worldZ - player.position.z,
+                            ]
+                            return rotate(world, player.yaw, player.pitch);
+                        }
+                    })
+                    const behind = transformed.every(v => v[2] <= 0.1); //if z behind camera
+                    if (behind) continue;
+
+                    const projected = transformed.map(v => {
+                    const z = v[2] < 0.1 ? 0.1 : v[2];
+                        return project([v[0], v[1], z]);
+                    });
+
+                    ctx.beginPath();
+                        ctx.moveTo(...projected[0]);
+                        for (let i = 1; i < projected.length; i++) {
+                        ctx.lineTo(...projected[i]);
+                    }
+                    ctx.closePath();
+                    ctx.fillStyle = face.color;
+                    ctx.fill();
+                    bpf += 1
+                }
+            }
+
+            //GENERAL RENDER
+            function render() {
+                renderWorld();
+                player.update();
+                stats();
+                requestAnimationFrame(render);
+                //debug
+                bpf = 0;
+                fov = (document.getElementById("fov").value * Math.PI) / 180;
+            }
+            render();
+
+
+            // Mouse controls
+            //function applyInput() {
+                let dragging = false;
+                let lastX, lastY;
+                canvas.addEventListener('mousedown', (e) => {
+                dragging = true;
+                lastX = e.clientX;
+                lastY = e.clientY;
+                });
+                canvas.addEventListener('mouseup', () => dragging = false);
+                canvas.addEventListener('mousemove', (e) => {
+                if (!dragging) return;
+                const dx = e.clientX - lastX;
+                const dy = e.clientY - lastY;
+                player.yaw += (dx * 0.005);
+                player.yaw = (player.yaw + Math.PI * 2)%(Math.PI * 2) //it cant be negative
+                player.pitch += dy * 0.005;
+                player.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, player.pitch));
+                lastX = e.clientX;
+                lastY = e.clientY;
+                });
+            //}
+
+
+
+        </script>
+    </body>
+</html>
